@@ -1,184 +1,107 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
-  StyleSheet,
   ScrollView,
   TouchableOpacity,
-  SafeAreaView,
-  Dimensions,
-  ActivityIndicator,
-  Animated,
   RefreshControl,
+  StyleSheet,
+  ActivityIndicator,
   Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { collection, query, where, getDocs, orderBy, deleteDoc, doc } from 'firebase/firestore';
-import { db, auth } from '../firebase';
+import { getAuth } from 'firebase/auth';
+import { collection, query, where, orderBy, getDocs, deleteDoc, doc } from 'firebase/firestore';
+import { db } from '../firebase';
 
-const { width } = Dimensions.get('window');
+const WORKOUT_TYPES = {
+  strength: { emoji: '💪', label: 'Musculação' },
+  cardio: { emoji: '🏃', label: 'Cardio' },
+  flexibility: { emoji: '🧘', label: 'Yoga' },
+  sports: { emoji: '⚽', label: 'Desporto' },
+  other: { emoji: '🚴', label: 'Outro' },
+};
 
-export default function WorkoutsScreen({ navigation }) {
-  const [selectedTab, setSelectedTab] = useState('today');
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [toastVisible, setToastVisible] = useState(false);
-  const [toastMessage, setToastMessage] = useState('');
+const WorkoutsScreen = ({ navigation }) => {
   const [workouts, setWorkouts] = useState([]);
   const [weekStats, setWeekStats] = useState({
     totalWorkouts: 0,
-    totalDuration: 0,
     totalCalories: 0,
+    totalDuration: 0,
     activeDays: 0,
   });
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [activeTab, setActiveTab] = useState('thisWeek');
 
-  // Animations
-  const fadeAnim = useRef(new Animated.Value(0)).current;
-  const fabScale = useRef(new Animated.Value(1)).current;
-  const toastAnim = useRef(new Animated.Value(-100)).current;
-  const statsAnim = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    loadWorkoutsData();
-  }, [selectedTab]);
+  const userId = getAuth().currentUser?.uid;
 
   useEffect(() => {
-    // Fade in animation
-    Animated.timing(fadeAnim, {
-      toValue: 1,
-      duration: 600,
-      useNativeDriver: true,
-    }).start();
+    loadData();
+  }, [activeTab]);
 
-    // FAB pulse animation
-    Animated.loop(
-      Animated.sequence([
-        Animated.timing(fabScale, {
-          toValue: 1.05,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-        Animated.timing(fabScale, {
-          toValue: 1,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-      ])
-    ).start();
-  }, []);
+  const getWeekWorkouts = async (weekOffset = 0) => {
+    const today = new Date();
+    const dayOfWeek = today.getDay();
 
-  const showToast = (message) => {
-    setToastMessage(message);
-    setToastVisible(true);
-    
-    Animated.sequence([
-      Animated.timing(toastAnim, {
-        toValue: 60,
-        duration: 300,
-        useNativeDriver: true,
-      }),
-      Animated.delay(2000),
-      Animated.timing(toastAnim, {
-        toValue: -100,
-        duration: 300,
-        useNativeDriver: true,
-      }),
-    ]).start(() => setToastVisible(false));
+    const startOfWeek = new Date(today);
+    startOfWeek.setDate(today.getDate() - dayOfWeek - (weekOffset * 7));
+    startOfWeek.setHours(0, 0, 0, 0);
+
+    const endOfWeek = new Date(startOfWeek);
+    endOfWeek.setDate(startOfWeek.getDate() + 6);
+    endOfWeek.setHours(23, 59, 59, 999);
+
+    const workoutsRef = collection(db, 'users', userId, 'workouts');
+    const q = query(
+      workoutsRef,
+      where('timestamp', '>=', startOfWeek),
+      where('timestamp', '<=', endOfWeek),
+      orderBy('timestamp', 'desc')
+    );
+
+    const snapshot = await getDocs(q);
+    return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
   };
 
-  const animateStats = () => {
-    Animated.spring(statsAnim, {
-      toValue: 1,
-      useNativeDriver: true,
-      friction: 8,
-      tension: 40,
-    }).start();
-  };
-
-  const loadWorkoutsData = async (showRefreshToast = false) => {
+  const loadData = async () => {
     try {
-      if (!showRefreshToast) {
-        setLoading(true);
-      }
-      
-      const userId = auth.currentUser?.uid;
-      if (!userId) {
-        showToast('Erro: Utilizador não autenticado');
-        return;
-      }
+      setLoading(true);
 
-      // Load workouts
-      const workoutsQuery = query(
-        collection(db, `users/${userId}/workouts`),
-        orderBy('timestamp', 'desc')
-      );
-      const workoutsSnapshot = await getDocs(workoutsQuery);
-      const workoutsData = workoutsSnapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
+      const weekOffset = activeTab === 'thisWeek' ? 0 : 1;
+      const workoutsData = await getWeekWorkouts(weekOffset);
 
-      const today = new Date().toISOString().split('T')[0];
-      const weekAgo = new Date();
-      weekAgo.setDate(weekAgo.getDate() - 7);
-
-      // Filter workouts
-      let filteredWorkouts;
-      if (selectedTab === 'today') {
-        filteredWorkouts = workoutsData.filter((workout) => {
-          const workoutDate = workout.timestamp?.toDate?.().toISOString().split('T')[0];
-          return workoutDate === today;
-        });
-      } else {
-        filteredWorkouts = workoutsData.filter((workout) => {
-          const workoutDate = workout.timestamp?.toDate?.();
-          return workoutDate >= weekAgo;
-        });
-      }
-
-      setWorkouts(filteredWorkouts);
-
-      // Calculate week stats
-      const weekWorkouts = workoutsData.filter((workout) => {
-        const workoutDate = workout.timestamp?.toDate?.();
-        return workoutDate >= weekAgo;
-      });
-
-      // Calculate unique active days
       const uniqueDays = new Set(
-        weekWorkouts.map(w => w.timestamp?.toDate?.().toISOString().split('T')[0])
+        workoutsData.map(w => w.timestamp?.toDate?.().toDateString())
       );
 
       const stats = {
-        totalWorkouts: weekWorkouts.length,
-        totalDuration: weekWorkouts.reduce((sum, w) => sum + (w.duration || 0), 0),
-        totalCalories: weekWorkouts.reduce((sum, w) => sum + (w.caloriesBurned || 0), 0),
+        totalWorkouts: workoutsData.length,
+        totalCalories: workoutsData.reduce((sum, w) => sum + (w.caloriesBurned || 0), 0),
+        totalDuration: workoutsData.reduce((sum, w) => sum + (w.duration || 0), 0),
         activeDays: uniqueDays.size,
       };
-      setWeekStats(stats);
-      animateStats();
 
-      if (showRefreshToast) {
-        showToast(`${filteredWorkouts.length} treinos carregados`);
-      }
+      setWorkouts(workoutsData);
+      setWeekStats(stats);
     } catch (error) {
-      console.error('Error loading workouts data:', error);
-      showToast('Erro ao carregar dados');
+      console.error('Error loading workouts:', error);
+      Alert.alert('Erro', 'Não foi possível carregar os treinos.');
     } finally {
       setLoading(false);
-      setRefreshing(false);
     }
   };
 
-  const onRefresh = () => {
+  const onRefresh = async () => {
     setRefreshing(true);
-    loadWorkoutsData(true);
+    await loadData();
+    setRefreshing(false);
   };
 
-  const deleteWorkout = async (workoutId, workoutType) => {
+  const handleDeleteWorkout = async (workoutId) => {
     Alert.alert(
-      'Eliminar treino',
-      `Tens a certeza que queres eliminar este treino de ${workoutType}?`,
+      'Confirmar',
+      'Tens a certeza que queres eliminar este treino?',
       [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -186,12 +109,11 @@ export default function WorkoutsScreen({ navigation }) {
           style: 'destructive',
           onPress: async () => {
             try {
-              const userId = auth.currentUser?.uid;
-              await deleteDoc(doc(db, `users/${userId}/workouts`, workoutId));
-              showToast('Treino eliminado');
-              loadWorkoutsData();
+              const workoutRef = doc(db, 'users', userId, 'workouts', workoutId);
+              await deleteDoc(workoutRef);
+              await loadData();
             } catch (error) {
-              showToast('Erro ao eliminar');
+              Alert.alert('Erro', 'Não foi possível eliminar o treino.');
             }
           },
         },
@@ -199,51 +121,18 @@ export default function WorkoutsScreen({ navigation }) {
     );
   };
 
-  const groupWorkoutsByDate = () => {
-    const grouped = {};
+  const groupWorkoutsByDay = () => {
+    return workouts.reduce((acc, workout) => {
+      const date = workout.timestamp?.toDate?.().toLocaleDateString('pt-PT', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'short'
+      });
 
-    workouts.forEach((workout) => {
-      const date = workout.timestamp?.toDate?.().toISOString().split('T')[0];
-      if (!grouped[date]) {
-        grouped[date] = [];
-      }
-      grouped[date].push(workout);
-    });
-
-    return grouped;
-  };
-
-  const workoutTypeIcons = {
-    cardio: 'bicycle-outline',
-    strength: 'barbell-outline',
-    flexibility: 'body-outline',
-    sports: 'football-outline',
-    other: 'fitness-outline',
-  };
-
-  const workoutTypeLabels = {
-    cardio: '🏃 Cardio',
-    strength: '💪 Musculação',
-    flexibility: '🧘 Yoga',
-    sports: '⚽ Desporto',
-    other: '🚴 Outro',
-  };
-
-  const formatDate = (dateString) => {
-    const date = new Date(dateString);
-    const today = new Date().toISOString().split('T')[0];
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayString = yesterday.toISOString().split('T')[0];
-
-    if (dateString === today) return 'Hoje';
-    if (dateString === yesterdayString) return 'Ontem';
-    
-    return date.toLocaleDateString('pt-PT', { 
-      weekday: 'long', 
-      day: 'numeric', 
-      month: 'short' 
-    });
+      if (!acc[date]) acc[date] = [];
+      acc[date].push(workout);
+      return acc;
+    }, {});
   };
 
   const formatDuration = (minutes) => {
@@ -253,280 +142,135 @@ export default function WorkoutsScreen({ navigation }) {
     return mins > 0 ? `${hours}h ${mins}min` : `${hours}h`;
   };
 
-  const renderStatsCard = () => {
-    const scale = statsAnim.interpolate({
-      inputRange: [0, 1],
-      outputRange: [0.9, 1],
-    });
-
-    return (
-      <Animated.View
-        style={[
-          styles.statsCard,
-          { opacity: fadeAnim, transform: [{ scale }] }
-        ]}
-      >
-        <Text style={styles.statsTitle}>Esta Semana</Text>
-        <View style={styles.statsRow}>
-          <View style={styles.statItem}>
-            <Ionicons name="flame-outline" size={28} color="#FF6B35" />
-            <Text style={styles.statValue}>{Math.round(weekStats.totalCalories)}</Text>
-            <Text style={styles.statLabel}>kcal</Text>
-          </View>
-          <View style={styles.statItem}>
-            <Ionicons name="time-outline" size={28} color="#4ECDC4" />
-            <Text style={styles.statValue}>{formatDuration(weekStats.totalDuration)}</Text>
-            <Text style={styles.statLabel}>duração</Text>
-          </View>
-          <View style={styles.statItem}>
-            <Ionicons name="trophy-outline" size={28} color="#FFD93D" />
-            <Text style={styles.statValue}>{weekStats.totalWorkouts}</Text>
-            <Text style={styles.statLabel}>treinos</Text>
-          </View>
-          <View style={styles.statItem}>
-            <Text style={{ fontSize: 28 }}>🔥</Text>
-            <Text style={styles.statValue}>{weekStats.activeDays}</Text>
-            <Text style={styles.statLabel}>dias ativos</Text>
-          </View>
-        </View>
-      </Animated.View>
-    );
-  };
-
-  const renderWorkoutsByDate = () => {
-    const groupedWorkouts = groupWorkoutsByDate();
-    const dates = Object.keys(groupedWorkouts).sort((a, b) => b.localeCompare(a));
-
-    if (dates.length === 0) {
-      return (
-        <Animated.View style={[styles.emptyState, { opacity: fadeAnim }]}>
-          <Ionicons name="barbell-outline" size={64} color="#666666" />
-          <Text style={styles.emptyStateText}>
-            Ainda não registaste treinos {selectedTab === 'today' ? 'hoje' : 'esta semana'}
-          </Text>
-          <Text style={styles.emptyStateSubtext}>
-            Toca no botão + para começar
-          </Text>
-        </Animated.View>
-      );
-    }
-
-    return dates.map((date) => (
-      <Animated.View 
-        key={date} 
-        style={[styles.dateSection, { opacity: fadeAnim }]}
-      >
-        <View style={styles.dateHeader}>
-          <Text style={styles.dateTitle}>{formatDate(date)}</Text>
-          <View style={styles.dateBadge}>
-            <Text style={styles.dateBadgeText}>{groupedWorkouts[date].length}</Text>
-          </View>
-        </View>
-
-        {groupedWorkouts[date].map((workout) => (
-          <Animated.View
-            key={workout.id}
-            style={{
-              opacity: fadeAnim,
-              transform: [
-                {
-                  translateY: fadeAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [20, 0],
-                  }),
-                },
-              ],
-            }}
-          >
-            <TouchableOpacity
-              style={styles.workoutItem}
-              onLongPress={() => deleteWorkout(workout.id, workout.type)}
-              activeOpacity={0.7}
-            >
-              <View style={styles.workoutIcon}>
-                <Ionicons 
-                  name={workoutTypeIcons[workout.type] || 'fitness-outline'} 
-                  size={24} 
-                  color="#FF6B35" 
-                />
-              </View>
-              <View style={styles.workoutDetails}>
-                <Text style={styles.workoutType}>
-                  {workoutTypeLabels[workout.type] || workout.type}
-                </Text>
-                <View style={styles.workoutMeta}>
-                  <Text style={styles.workoutMetaText}>
-                    <Ionicons name="time-outline" size={12} color="#AAAAAA" />
-                    {' '}{formatDuration(workout.duration || 0)}
-                  </Text>
-                  <Text style={styles.workoutMetaText}>
-                    <Ionicons name="flame-outline" size={12} color="#AAAAAA" />
-                    {' '}{Math.round(workout.caloriesBurned || 0)} kcal
-                  </Text>
-                  <Text style={styles.workoutMetaText}>
-                    {workout.timestamp?.toDate?.().toLocaleTimeString('pt-PT', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </Text>
-                </View>
-              </View>
-            </TouchableOpacity>
-          </Animated.View>
-        ))}
-      </Animated.View>
-    ));
-  };
-
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#FF6B35" />
-          <Text style={styles.loadingText}>A carregar...</Text>
-        </View>
-      </SafeAreaView>
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color="#FF6B35" />
+      </View>
     );
   }
 
-  return (
-    <SafeAreaView style={styles.container}>
-      {/* Toast Notification */}
-      {toastVisible && (
-        <Animated.View
-          style={[
-            styles.toast,
-            {
-              transform: [{ translateY: toastAnim }],
-            },
-          ]}
-        >
-          <Text style={styles.toastText}>{toastMessage}</Text>
-        </Animated.View>
-      )}
+  const groupedWorkouts = groupWorkoutsByDay();
 
-      {/* Header with Tabs */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Treinos</Text>
-        <View style={styles.tabsContainer}>
-          <TouchableOpacity
-            style={[styles.tab, selectedTab === 'today' && styles.tabActive]}
-            onPress={() => setSelectedTab('today')}
-            activeOpacity={0.7}
-          >
-            <Text
-              style={[styles.tabText, selectedTab === 'today' && styles.tabTextActive]}
-            >
-              Hoje
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.tab, selectedTab === 'week' && styles.tabActive]}
-            onPress={() => setSelectedTab('week')}
-            activeOpacity={0.7}
-          >
-            <Text
-              style={[styles.tabText, selectedTab === 'week' && styles.tabTextActive]}
-            >
-              Semana
-            </Text>
-          </TouchableOpacity>
-        </View>
+  return (
+    <View style={styles.container}>
+      {/* Tabs */}
+      <View style={styles.tabsContainer}>
+        <TouchableOpacity
+          style={[styles.tab, activeTab === 'thisWeek' && styles.tabActive]}
+          onPress={() => setActiveTab('thisWeek')}
+        >
+          <Text style={[styles.tabText, activeTab === 'thisWeek' && styles.tabTextActive]}>
+            Esta Semana
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.tab, activeTab === 'lastWeek' && styles.tabActive]}
+          onPress={() => setActiveTab('lastWeek')}
+        >
+          <Text style={[styles.tabText, activeTab === 'lastWeek' && styles.tabTextActive]}>
+            Semana Passada
+          </Text>
+        </TouchableOpacity>
       </View>
 
       <ScrollView
-        style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            tintColor="#FF6B35"
-            colors={['#FF6B35']}
-          />
-        }
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#FF6B35" />}
       >
-        {/* Stats Card */}
-        {renderStatsCard()}
+        {/* Weekly Summary Card */}
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>Resumo Semanal</Text>
+
+          <View style={styles.statsGrid}>
+            <StatItem icon="flame-outline" value={Math.round(weekStats.totalCalories)} label="kcal queimadas" />
+            <StatItem icon="time-outline" value={formatDuration(weekStats.totalDuration)} label="tempo total" />
+            <StatItem icon="trophy-outline" value={weekStats.totalWorkouts} label="treinos" />
+            <StatItem emoji="🔥" value={weekStats.activeDays} label="dias ativos" />
+          </View>
+        </View>
 
         {/* Workouts List */}
-        <View style={styles.workoutsContainer}>
-          {renderWorkoutsByDate()}
-        </View>
+        {workouts.length === 0 ? (
+          <View style={styles.emptyState}>
+            <Text style={styles.emptyText}>
+              Ainda não registaste treinos {activeTab === 'thisWeek' ? 'esta semana' : 'semana passada'}.
+              {'\n'}Clica no + para começar! 💪
+            </Text>
+          </View>
+        ) : (
+          Object.entries(groupedWorkouts).map(([date, dayWorkouts]) => (
+            <View key={date} style={styles.daySection}>
+              <Text style={styles.dayTitle}>{date}</Text>
+              {dayWorkouts.map((workout) => (
+                <TouchableOpacity
+                  key={workout.id}
+                  style={styles.workoutItem}
+                  onLongPress={() => handleDeleteWorkout(workout.id)}
+                >
+                  <View style={styles.workoutItemContent}>
+                    <View style={styles.workoutHeader}>
+                      <Text style={styles.workoutEmoji}>
+                        {WORKOUT_TYPES[workout.type]?.emoji || '🏋️'}
+                      </Text>
+                      <Text style={styles.workoutType}>
+                        {WORKOUT_TYPES[workout.type]?.label || workout.type}
+                      </Text>
+                    </View>
+                    <View style={styles.workoutMeta}>
+                      <Text style={styles.workoutMetaText}>
+                        <Ionicons name="time-outline" size={12} color="#AAAAAA" />
+                        {' '}{formatDuration(workout.duration || 0)}
+                      </Text>
+                      <Text style={styles.workoutMetaText}>
+                        <Ionicons name="flame-outline" size={12} color="#AAAAAA" />
+                        {' '}{Math.round(workout.caloriesBurned || 0)} kcal
+                      </Text>
+                      <Text style={styles.workoutMetaText}>
+                        {workout.timestamp?.toDate?.().toLocaleTimeString('pt-PT', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </Text>
+                    </View>
+                  </View>
+                  <Ionicons name="trash-outline" size={20} color="#F44336" />
+                </TouchableOpacity>
+              ))}
+            </View>
+          ))
+        )}
       </ScrollView>
 
-      {/* FAB Button */}
-      <Animated.View style={{ transform: [{ scale: fabScale }] }}>
-        <TouchableOpacity
-          style={styles.fab}
-          onPress={() => {
-            showToast('A abrir registar treino...');
-            navigation.navigate('LogWorkout');
-          }}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="add" size={32} color="#FFFFFF" />
-        </TouchableOpacity>
-      </Animated.View>
-    </SafeAreaView>
+      <TouchableOpacity style={styles.fab} onPress={() => navigation.navigate('LogWorkout')}>
+        <Ionicons name="add" size={28} color="#FFF" />
+      </TouchableOpacity>
+    </View>
   );
-}
+};
+
+const StatItem = ({ icon, emoji, value, label }) => (
+  <View style={styles.statItem}>
+    {emoji ? (
+      <Text style={styles.statEmoji}>{emoji}</Text>
+    ) : (
+      <Ionicons name={icon} size={24} color="#FF6B35" />
+    )}
+    <Text style={styles.statValue}>{value}</Text>
+    <Text style={styles.statLabel}>{label}</Text>
+  </View>
+);
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#000000',
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  loadingText: {
-    marginTop: 12,
-    fontSize: 16,
-    color: '#AAAAAA',
-  },
-  toast: {
-    position: 'absolute',
-    top: 0,
-    left: 20,
-    right: 20,
-    backgroundColor: 'rgba(26, 26, 26, 0.95)',
-    borderRadius: 12,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 107, 53, 0.3)',
-    zIndex: 1000,
-    shadowColor: '#FF6B35',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 8,
-  },
-  toastText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  header: {
-    paddingHorizontal: 20,
-    paddingTop: 20,
-    paddingBottom: 16,
-  },
-  headerTitle: {
-    fontSize: 32,
-    fontWeight: 'bold',
-    color: '#FFFFFF',
-    marginBottom: 16,
-  },
+  container: { flex: 1, backgroundColor: '#000' },
+  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#000' },
   tabsContainer: {
     flexDirection: 'row',
     backgroundColor: 'rgba(26, 26, 26, 0.6)',
     borderRadius: 12,
     padding: 4,
+    margin: 20,
+    marginBottom: 10,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.1)',
   },
@@ -536,156 +280,87 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
   },
-  tabActive: {
-    backgroundColor: '#FF6B35',
-  },
-  tabText: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#AAAAAA',
-  },
-  tabTextActive: {
-    color: '#FFFFFF',
-  },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingHorizontal: 20,
-    paddingBottom: 100,
-  },
-  statsCard: {
+  tabActive: { backgroundColor: '#FF6B35' },
+  tabText: { fontSize: 14, fontWeight: '600', color: '#AAAAAA' },
+  tabTextActive: { color: '#FFF' },
+  scrollContent: { padding: 20, paddingTop: 10, paddingBottom: 100 },
+  card: {
     backgroundColor: 'rgba(26, 26, 26, 0.6)',
     borderRadius: 20,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.1)',
-    padding: 24,
-    marginBottom: 24,
-  },
-  statsTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#FFFFFF',
+    padding: 20,
     marginBottom: 20,
-    textAlign: 'center',
   },
-  statsRow: {
+  cardTitle: { fontSize: 18, fontWeight: '600', color: '#FFF', marginBottom: 15 },
+  statsGrid: {
     flexDirection: 'row',
-    justifyContent: 'space-around',
     flexWrap: 'wrap',
+    justifyContent: 'space-between',
   },
   statItem: {
+    width: '48%',
     alignItems: 'center',
-    minWidth: '22%',
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderRadius: 12,
+    padding: 15,
+    marginBottom: 10,
   },
-  statValue: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: '#FFFFFF',
-    marginTop: 8,
-  },
-  statLabel: {
-    fontSize: 12,
-    color: '#AAAAAA',
-    marginTop: 4,
-  },
-  workoutsContainer: {
-    marginTop: 8,
-  },
-  dateSection: {
-    marginBottom: 24,
-  },
-  dateHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  dateTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#FFFFFF',
+  statEmoji: { fontSize: 24, marginBottom: 8 },
+  statValue: { fontSize: 20, fontWeight: 'bold', color: '#FFF', marginTop: 8 },
+  statLabel: { fontSize: 12, color: '#AAAAAA', marginTop: 4, textAlign: 'center' },
+  daySection: { marginBottom: 20 },
+  dayTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#FFF',
+    marginBottom: 10,
     textTransform: 'capitalize',
-  },
-  dateBadge: {
-    backgroundColor: 'rgba(255, 107, 53, 0.2)',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 8,
-    marginLeft: 8,
-  },
-  dateBadgeText: {
-    color: '#FF6B35',
-    fontSize: 12,
-    fontWeight: 'bold',
   },
   workoutItem: {
     backgroundColor: 'rgba(26, 26, 26, 0.6)',
     borderRadius: 16,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.1)',
-    padding: 16,
-    marginBottom: 8,
+    padding: 15,
+    marginBottom: 10,
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
   },
-  workoutIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: 'rgba(255, 107, 53, 0.1)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 12,
-  },
-  workoutDetails: {
-    flex: 1,
-  },
-  workoutType: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#FFFFFF',
-    marginBottom: 6,
-  },
-  workoutMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  workoutMetaText: {
-    fontSize: 13,
-    color: '#AAAAAA',
-    marginRight: 16,
-  },
+  workoutItemContent: { flex: 1 },
+  workoutHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
+  workoutEmoji: { fontSize: 20 },
+  workoutType: { fontSize: 16, fontWeight: '600', color: '#FFF' },
+  workoutMeta: { flexDirection: 'row', gap: 15 },
+  workoutMetaText: { fontSize: 12, color: '#AAAAAA' },
   emptyState: {
+    padding: 40,
     alignItems: 'center',
-    paddingVertical: 60,
+    justifyContent: 'center',
   },
-  emptyStateText: {
-    fontSize: 18,
-    fontWeight: '600',
+  emptyText: {
+    fontSize: 16,
     color: '#AAAAAA',
-    marginTop: 16,
     textAlign: 'center',
-  },
-  emptyStateSubtext: {
-    fontSize: 14,
-    color: '#666666',
-    marginTop: 8,
-    textAlign: 'center',
+    lineHeight: 24,
   },
   fab: {
     position: 'absolute',
+    bottom: 20,
     right: 20,
-    bottom: 90,
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     backgroundColor: '#FF6B35',
     justifyContent: 'center',
     alignItems: 'center',
     shadowColor: '#FF6B35',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.4,
-    shadowRadius: 12,
-    elevation: 8,
+    shadowOpacity: 0.3,
+    shadowRadius: 10,
+    elevation: 5,
   },
 });
+
+export default WorkoutsScreen;

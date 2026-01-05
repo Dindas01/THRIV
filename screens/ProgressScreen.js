@@ -1,180 +1,109 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
-  StyleSheet,
   ScrollView,
-  SafeAreaView,
-  Dimensions,
-  ActivityIndicator,
-  Animated,
-  RefreshControl,
   TouchableOpacity,
+  RefreshControl,
+  StyleSheet,
+  ActivityIndicator,
+  Alert,
+  Dimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { getAuth } from 'firebase/auth';
+import { collection, query, orderBy, limit, getDocs } from 'firebase/firestore';
 import { LineChart } from 'react-native-chart-kit';
-import { collection, query, where, getDocs, orderBy, limit } from 'firebase/firestore';
-import { db, auth } from '../firebase';
+import { db } from '../firebase';
 
 const { width } = Dimensions.get('window');
 
-export default function ProgressScreen({ navigation }) {
-  const [selectedTab, setSelectedTab] = useState('weight'); // weight, calories, macros
+const ProgressScreen = ({ navigation }) => {
+  const [selectedTab, setSelectedTab] = useState('calories');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [toastVisible, setToastVisible] = useState(false);
-  const [toastMessage, setToastMessage] = useState('');
-  const [weightData, setWeightData] = useState([]);
-  const [caloriesData, setCaloriesData] = useState([]);
+  const [dailyStats, setDailyStats] = useState([]);
   const [stats, setStats] = useState({
     currentWeight: 0,
-    weightChange: 0,
     avgCalories: 0,
     streak: 0,
   });
 
-  // Animations
-  const fadeAnim = useRef(new Animated.Value(0)).current;
-  const toastAnim = useRef(new Animated.Value(-100)).current;
-  const chartAnim = useRef(new Animated.Value(0)).current;
+  const userId = getAuth().currentUser?.uid;
 
   useEffect(() => {
-    loadProgressData();
+    loadData();
   }, []);
 
-  useEffect(() => {
-    Animated.timing(fadeAnim, {
-      toValue: 1,
-      duration: 600,
-      useNativeDriver: true,
-    }).start();
-  }, []);
+  const getPeriodStats = async (days = 30) => {
+    const statsRef = collection(db, 'users', userId, 'dailyStats');
+    const q = query(statsRef, orderBy('date', 'desc'), limit(days));
 
-  useEffect(() => {
-    // Animate chart when tab changes
-    chartAnim.setValue(0);
-    Animated.timing(chartAnim, {
-      toValue: 1,
-      duration: 400,
-      useNativeDriver: true,
-    }).start();
-  }, [selectedTab]);
-
-  const showToast = (message) => {
-    setToastMessage(message);
-    setToastVisible(true);
-    
-    Animated.sequence([
-      Animated.timing(toastAnim, {
-        toValue: 60,
-        duration: 300,
-        useNativeDriver: true,
-      }),
-      Animated.delay(2000),
-      Animated.timing(toastAnim, {
-        toValue: -100,
-        duration: 300,
-        useNativeDriver: true,
-      }),
-    ]).start(() => setToastVisible(false));
+    const snapshot = await getDocs(q);
+    return snapshot.docs.map(doc => ({ date: doc.id, ...doc.data() })).reverse();
   };
 
-  const loadProgressData = async (showRefreshToast = false) => {
+  const calculateStreak = (statsData) => {
+    let streak = 0;
+    const sortedStats = [...statsData].sort((a, b) =>
+      new Date(b.date) - new Date(a.date)
+    );
+
+    for (const stat of sortedStats) {
+      if (stat.caloriesConsumed > 0) {
+        streak++;
+      } else {
+        break;
+      }
+    }
+
+    return streak;
+  };
+
+  const loadData = async () => {
     try {
-      if (!showRefreshToast) {
-        setLoading(true);
-      }
-      
-      const userId = auth.currentUser?.uid;
-      if (!userId) {
-        showToast('Erro: Utilizador não autenticado');
-        return;
-      }
+      setLoading(true);
 
-      // Get user's current weight from profile
-      const userDoc = await getDocs(collection(db, 'users'));
-      const currentUser = userDoc.docs.find(doc => doc.id === userId);
-      const currentWeight = currentUser?.data()?.weight || 0;
+      const statsData = await getPeriodStats(30);
 
-      // Load last 30 days of stats
-      const thirtyDaysAgo = new Date();
-      thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-      const thirtyDaysAgoString = thirtyDaysAgo.toISOString().split('T')[0];
-
-      const statsQuery = query(
-        collection(db, `users/${userId}/dailyStats`),
-        orderBy('date', 'desc'),
-        limit(30)
-      );
-      const statsSnapshot = await getDocs(statsQuery);
-      const statsData = statsSnapshot.docs.map(doc => ({
-        date: doc.data().date,
-        caloriesConsumed: doc.data().caloriesConsumed || 0,
-        proteinConsumed: doc.data().proteinConsumed || 0,
-        carbsConsumed: doc.data().carbsConsumed || 0,
-        fatConsumed: doc.data().fatConsumed || 0,
-      })).reverse();
-
-      // Calculate streak (consecutive days with logged meals)
-      let streak = 0;
-      const today = new Date().toISOString().split('T')[0];
-      let checkDate = new Date();
-      
-      for (let i = 0; i < 30; i++) {
-        const dateString = checkDate.toISOString().split('T')[0];
-        const dayData = statsData.find(d => d.date === dateString);
-        
-        if (dayData && dayData.caloriesConsumed > 0) {
-          streak++;
-          checkDate.setDate(checkDate.getDate() - 1);
-        } else {
-          break;
-        }
-      }
-
-      // Calculate average calories
       const validDays = statsData.filter(d => d.caloriesConsumed > 0);
       const avgCalories = validDays.length > 0
         ? Math.round(validDays.reduce((sum, d) => sum + d.caloriesConsumed, 0) / validDays.length)
         : 0;
 
-      setCaloriesData(statsData);
+      const streak = calculateStreak(statsData);
+
+      setDailyStats(statsData);
       setStats({
-        currentWeight,
-        weightChange: 0, // TODO: Calculate from weight history
+        currentWeight: 70, // TODO: Get from user profile
         avgCalories,
         streak,
       });
-
-      if (showRefreshToast) {
-        showToast('Dados actualizados');
-      }
     } catch (error) {
-      console.error('Error loading progress data:', error);
-      showToast('Erro ao carregar dados');
+      console.error('Error loading progress:', error);
+      Alert.alert('Erro', 'Não foi possível carregar os dados.');
     } finally {
       setLoading(false);
-      setRefreshing(false);
     }
   };
 
-  const onRefresh = () => {
+  const onRefresh = async () => {
     setRefreshing(true);
-    loadProgressData(true);
+    await loadData();
+    setRefreshing(false);
   };
 
   const getChartData = () => {
-    if (selectedTab === 'calories') {
-      // Last 7 days of calories
-      const last7Days = caloriesData.slice(-7);
-      
-      if (last7Days.length === 0) {
-        return {
-          labels: ['Sem dados'],
-          datasets: [{ data: [0] }],
-        };
-      }
+    const last7Days = dailyStats.slice(-7);
 
+    if (last7Days.length === 0) {
+      return {
+        labels: ['Sem dados'],
+        datasets: [{ data: [0] }],
+      };
+    }
+
+    if (selectedTab === 'calories') {
       return {
         labels: last7Days.map(d => {
           const date = new Date(d.date);
@@ -187,20 +116,6 @@ export default function ProgressScreen({ navigation }) {
     }
 
     if (selectedTab === 'macros') {
-      // Last 7 days of macros (protein)
-      const last7Days = caloriesData.slice(-7);
-      
-      if (last7Days.length === 0) {
-        return {
-          labels: ['Sem dados'],
-          datasets: [
-            { data: [0], color: () => '#FF6B35' },
-            { data: [0], color: () => '#4ECDC4' },
-            { data: [0], color: () => '#FFD93D' },
-          ],
-        };
-      }
-
       return {
         labels: last7Days.map(d => {
           const date = new Date(d.date);
@@ -227,183 +142,60 @@ export default function ProgressScreen({ navigation }) {
       };
     }
 
-    // Weight placeholder (would need weight history collection)
+    // Weight
     return {
       labels: ['Sem dados'],
       datasets: [{ data: [stats.currentWeight] }],
     };
   };
 
-  const renderStatsCards = () => {
-    return (
-      <Animated.View style={[styles.statsRow, { opacity: fadeAnim }]}>
-        <View style={styles.statCard}>
-          <Ionicons name="scale-outline" size={28} color="#FF6B35" />
-          <Text style={styles.statValue}>{stats.currentWeight}kg</Text>
-          <Text style={styles.statLabel}>Peso actual</Text>
-        </View>
-        <View style={styles.statCard}>
-          <Ionicons name="flame-outline" size={28} color="#4ECDC4" />
-          <Text style={styles.statValue}>{stats.avgCalories}</Text>
-          <Text style={styles.statLabel}>Média kcal</Text>
-        </View>
-        <View style={styles.statCard}>
-          <Text style={{ fontSize: 28 }}>🔥</Text>
-          <Text style={styles.statValue}>{stats.streak}d</Text>
-          <Text style={styles.statLabel}>Streak</Text>
-        </View>
-      </Animated.View>
-    );
-  };
-
-  const renderChart = () => {
-    const chartData = getChartData();
-    const hasData = chartData.datasets[0].data.some(val => val > 0);
-
-    if (!hasData) {
-      return (
-        <Animated.View style={[styles.emptyChart, { opacity: fadeAnim }]}>
-          <Ionicons name="bar-chart-outline" size={64} color="#666666" />
-          <Text style={styles.emptyChartText}>Sem dados suficientes</Text>
-          <Text style={styles.emptyChartSubtext}>
-            Começa a registar para ver o teu progresso
-          </Text>
-        </Animated.View>
-      );
-    }
-
-    const chartOpacity = chartAnim.interpolate({
-      inputRange: [0, 1],
-      outputRange: [0, 1],
-    });
-
-    const chartTranslate = chartAnim.interpolate({
-      inputRange: [0, 1],
-      outputRange: [20, 0],
-    });
-
-    return (
-      <Animated.View
-        style={{
-          opacity: chartOpacity,
-          transform: [{ translateY: chartTranslate }],
-        }}
-      >
-        <LineChart
-          data={chartData}
-          width={width - 40}
-          height={220}
-          chartConfig={{
-            backgroundColor: 'rgba(26, 26, 26, 0.6)',
-            backgroundGradientFrom: 'rgba(26, 26, 26, 0.6)',
-            backgroundGradientTo: 'rgba(26, 26, 26, 0.6)',
-            decimalPlaces: 0,
-            color: (opacity = 1) => `rgba(255, 107, 53, ${opacity})`,
-            labelColor: (opacity = 1) => `rgba(170, 170, 170, ${opacity})`,
-            style: {
-              borderRadius: 16,
-            },
-            propsForDots: {
-              r: '4',
-              strokeWidth: '2',
-              stroke: '#FF6B35',
-            },
-            propsForBackgroundLines: {
-              strokeDasharray: '',
-              stroke: 'rgba(255, 255, 255, 0.1)',
-            },
-          }}
-          bezier
-          style={styles.chart}
-          withVerticalLabels={true}
-          withHorizontalLabels={true}
-          withVerticalLines={false}
-          withHorizontalLines={true}
-        />
-      </Animated.View>
-    );
-  };
-
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#FF6B35" />
-          <Text style={styles.loadingText}>A carregar...</Text>
-        </View>
-      </SafeAreaView>
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color="#FF6B35" />
+      </View>
     );
   }
 
+  const chartData = getChartData();
+  const hasData = chartData.datasets[0].data.some(val => val > 0);
+
   return (
-    <SafeAreaView style={styles.container}>
-      {/* Toast Notification */}
-      {toastVisible && (
-        <Animated.View
-          style={[
-            styles.toast,
-            {
-              transform: [{ translateY: toastAnim }],
-            },
-          ]}
-        >
-          <Text style={styles.toastText}>{toastMessage}</Text>
-        </Animated.View>
-      )}
-
-      {/* Header */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Progresso</Text>
-      </View>
-
+    <View style={styles.container}>
       <ScrollView
-        style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            tintColor="#FF6B35"
-            colors={['#FF6B35']}
-          />
-        }
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#FF6B35" />}
       >
         {/* Stats Cards */}
-        {renderStatsCards()}
+        <View style={styles.statsRow}>
+          <StatCard icon="scale-outline" value={`${stats.currentWeight}kg`} label="Peso actual" />
+          <StatCard icon="flame-outline" value={stats.avgCalories} label="Média kcal" />
+          <StatCard emoji="🔥" value={`${stats.streak}d`} label="Streak" />
+        </View>
 
         {/* Chart Tabs */}
         <View style={styles.tabsContainer}>
           <TouchableOpacity
             style={[styles.tab, selectedTab === 'weight' && styles.tabActive]}
             onPress={() => setSelectedTab('weight')}
-            activeOpacity={0.7}
           >
-            <Text
-              style={[styles.tabText, selectedTab === 'weight' && styles.tabTextActive]}
-            >
+            <Text style={[styles.tabText, selectedTab === 'weight' && styles.tabTextActive]}>
               Peso
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.tab, selectedTab === 'calories' && styles.tabActive]}
             onPress={() => setSelectedTab('calories')}
-            activeOpacity={0.7}
           >
-            <Text
-              style={[styles.tabText, selectedTab === 'calories' && styles.tabTextActive]}
-            >
+            <Text style={[styles.tabText, selectedTab === 'calories' && styles.tabTextActive]}>
               Calorias
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.tab, selectedTab === 'macros' && styles.tabActive]}
             onPress={() => setSelectedTab('macros')}
-            activeOpacity={0.7}
           >
-            <Text
-              style={[styles.tabText, selectedTab === 'macros' && styles.tabTextActive]}
-            >
+            <Text style={[styles.tabText, selectedTab === 'macros' && styles.tabTextActive]}>
               Macros
             </Text>
           </TouchableOpacity>
@@ -411,7 +203,45 @@ export default function ProgressScreen({ navigation }) {
 
         {/* Chart */}
         <View style={styles.chartContainer}>
-          {renderChart()}
+          {!hasData ? (
+            <View style={styles.emptyChart}>
+              <Ionicons name="bar-chart-outline" size={64} color="#666" />
+              <Text style={styles.emptyChartText}>Sem dados suficientes</Text>
+              <Text style={styles.emptyChartSubtext}>
+                Começa a registar para ver o teu progresso
+              </Text>
+            </View>
+          ) : (
+            <LineChart
+              data={chartData}
+              width={width - 40}
+              height={220}
+              chartConfig={{
+                backgroundColor: 'rgba(26, 26, 26, 0.6)',
+                backgroundGradientFrom: 'rgba(26, 26, 26, 0.6)',
+                backgroundGradientTo: 'rgba(26, 26, 26, 0.6)',
+                decimalPlaces: 0,
+                color: (opacity = 1) => `rgba(255, 107, 53, ${opacity})`,
+                labelColor: (opacity = 1) => `rgba(170, 170, 170, ${opacity})`,
+                style: { borderRadius: 16 },
+                propsForDots: {
+                  r: '4',
+                  strokeWidth: '2',
+                  stroke: '#FF6B35',
+                },
+                propsForBackgroundLines: {
+                  strokeDasharray: '',
+                  stroke: 'rgba(255, 255, 255, 0.1)',
+                },
+              }}
+              bezier
+              style={styles.chart}
+              withVerticalLabels={true}
+              withHorizontalLabels={true}
+              withVerticalLines={false}
+              withHorizontalLines={true}
+            />
+          )}
         </View>
 
         {/* Info Box */}
@@ -424,69 +254,30 @@ export default function ProgressScreen({ navigation }) {
           </Text>
         </View>
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
-}
+};
+
+const StatCard = ({ icon, emoji, value, label }) => (
+  <View style={styles.statCard}>
+    {emoji ? (
+      <Text style={styles.statEmoji}>{emoji}</Text>
+    ) : (
+      <Ionicons name={icon} size={28} color="#FF6B35" />
+    )}
+    <Text style={styles.statValue}>{value}</Text>
+    <Text style={styles.statLabel}>{label}</Text>
+  </View>
+);
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#000000',
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  loadingText: {
-    marginTop: 12,
-    fontSize: 16,
-    color: '#AAAAAA',
-  },
-  toast: {
-    position: 'absolute',
-    top: 0,
-    left: 20,
-    right: 20,
-    backgroundColor: 'rgba(26, 26, 26, 0.95)',
-    borderRadius: 12,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 107, 53, 0.3)',
-    zIndex: 1000,
-    shadowColor: '#FF6B35',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 8,
-  },
-  toastText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  header: {
-    paddingHorizontal: 20,
-    paddingTop: 20,
-    paddingBottom: 16,
-  },
-  headerTitle: {
-    fontSize: 32,
-    fontWeight: 'bold',
-    color: '#FFFFFF',
-  },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingHorizontal: 20,
-    paddingBottom: 40,
-  },
+  container: { flex: 1, backgroundColor: '#000' },
+  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#000' },
+  scrollContent: { padding: 20, paddingBottom: 40 },
   statsRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 24,
+    marginBottom: 20,
   },
   statCard: {
     flex: 1,
@@ -498,18 +289,9 @@ const styles = StyleSheet.create({
     marginHorizontal: 4,
     alignItems: 'center',
   },
-  statValue: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: '#FFFFFF',
-    marginTop: 8,
-  },
-  statLabel: {
-    fontSize: 12,
-    color: '#AAAAAA',
-    marginTop: 4,
-    textAlign: 'center',
-  },
+  statEmoji: { fontSize: 28, marginBottom: 8 },
+  statValue: { fontSize: 20, fontWeight: 'bold', color: '#FFF', marginTop: 8 },
+  statLabel: { fontSize: 12, color: '#AAAAAA', marginTop: 4, textAlign: 'center' },
   tabsContainer: {
     flexDirection: 'row',
     backgroundColor: 'rgba(26, 26, 26, 0.6)',
@@ -517,7 +299,7 @@ const styles = StyleSheet.create({
     padding: 4,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.1)',
-    marginBottom: 24,
+    marginBottom: 20,
   },
   tab: {
     flex: 1,
@@ -525,20 +307,10 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
   },
-  tabActive: {
-    backgroundColor: '#FF6B35',
-  },
-  tabText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#AAAAAA',
-  },
-  tabTextActive: {
-    color: '#FFFFFF',
-  },
-  chartContainer: {
-    marginBottom: 24,
-  },
+  tabActive: { backgroundColor: '#FF6B35' },
+  tabText: { fontSize: 14, fontWeight: '600', color: '#AAAAAA' },
+  tabTextActive: { color: '#FFF' },
+  chartContainer: { marginBottom: 20 },
   chart: {
     borderRadius: 16,
     borderWidth: 1,
@@ -561,7 +333,7 @@ const styles = StyleSheet.create({
   },
   emptyChartSubtext: {
     fontSize: 14,
-    color: '#666666',
+    color: '#666',
     marginTop: 8,
     textAlign: 'center',
   },
@@ -582,3 +354,5 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
 });
+
+export default ProgressScreen;
