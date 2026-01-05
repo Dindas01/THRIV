@@ -248,7 +248,7 @@ export default function ProgressScreen({ navigation }) {
           <Text style={styles.statLabel}>Média kcal</Text>
         </View>
         <View style={styles.statCard}>
-          <Ionicons name="trophy-outline" size={28} color="#FFD93D" />
+          <Text style={{ fontSize: 28 }}>🔥</Text>
           <Text style={styles.statValue}>{stats.streak}d</Text>
           <Text style={styles.statLabel}>Streak</Text>
         </View>

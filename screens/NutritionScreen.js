@@ -271,10 +271,10 @@ export default function NutritionScreen({ navigation }) {
   };
 
   const mealTypeLabels = {
-    breakfast: 'Pequeno-almoço',
-    lunch: 'Almoço',
-    dinner: 'Jantar',
-    snack: 'Snacks',
+    breakfast: '🌅 Pequeno-almoço',
+    lunch: '☀️ Almoço',
+    dinner: '🌙 Jantar',
+    snack: '🍪 Snacks',
   };
 
   const mealTypeIcons = {
@@ -285,10 +285,8 @@ export default function NutritionScreen({ navigation }) {
   };
 
   const renderProgressCard = () => {
-    const caloriesPercentage = Math.min(
-      (consumed.caloriesConsumed / goals.caloriesGoal) * 100,
-      100
-    );
+    const caloriesPercentage = (consumed.caloriesConsumed / goals.caloriesGoal) * 100;
+    const isOverGoal = caloriesPercentage > 105;
 
     // Animated height for calories circle
     const caloriesHeight = progressAnims.calories.interpolate({
@@ -304,21 +302,30 @@ export default function NutritionScreen({ navigation }) {
             <Animated.View
               style={[
                 styles.caloriesCircleProgress,
-                { height: caloriesHeight },
+                {
+                  height: caloriesHeight,
+                  backgroundColor: isOverGoal ? 'rgba(244, 67, 54, 0.3)' : 'rgba(255, 107, 53, 0.3)'
+                },
               ]}
             />
             <View style={styles.caloriesCircleInner}>
-              <Text style={styles.caloriesConsumed}>
+              <Text style={[styles.caloriesConsumed, isOverGoal && { color: '#F44336' }]}>
                 {Math.round(consumed.caloriesConsumed)}
               </Text>
               <Text style={styles.caloriesGoal}>/ {goals.caloriesGoal}</Text>
               <Text style={styles.caloriesLabel}>kcal</Text>
             </View>
           </View>
-          {caloriesPercentage >= 100 && (
+          {caloriesPercentage >= 100 && !isOverGoal && (
             <View style={styles.goalBadge}>
               <Ionicons name="checkmark-circle" size={16} color="#4CAF50" />
               <Text style={styles.goalBadgeText}>Meta atingida</Text>
+            </View>
+          )}
+          {isOverGoal && (
+            <View style={[styles.goalBadge, { backgroundColor: 'rgba(244, 67, 54, 0.2)' }]}>
+              <Ionicons name="warning" size={16} color="#F44336" />
+              <Text style={[styles.goalBadgeText, { color: '#F44336' }]}>Meta ultrapassada</Text>
             </View>
           )}
         </View>
@@ -360,18 +367,22 @@ export default function NutritionScreen({ navigation }) {
       outputRange: ['0%', '100%'],
     });
 
+    // Change color to red if over 105% of goal
+    const percentage = (consumed / goal) * 100;
+    const barColor = percentage > 105 ? '#F44336' : color;
+
     return (
       <View style={styles.macroItem}>
         <View style={styles.macroProgressBar}>
           <Animated.View
             style={[
               styles.macroProgressFill,
-              { width, backgroundColor: color },
+              { width, backgroundColor: barColor },
             ]}
           />
         </View>
         <Text style={styles.macroLabel}>{label}</Text>
-        <Text style={styles.macroValues}>
+        <Text style={[styles.macroValues, percentage > 105 && { color: '#F44336' }]}>
           {consumed} / {goal}{unit}
         </Text>
       </View>

@@ -29,6 +29,7 @@ export default function WorkoutsScreen({ navigation }) {
     totalWorkouts: 0,
     totalDuration: 0,
     totalCalories: 0,
+    activeDays: 0,
   });
 
   // Animations
@@ -143,10 +144,16 @@ export default function WorkoutsScreen({ navigation }) {
         return workoutDate >= weekAgo;
       });
 
+      // Calculate unique active days
+      const uniqueDays = new Set(
+        weekWorkouts.map(w => w.timestamp?.toDate?.().toISOString().split('T')[0])
+      );
+
       const stats = {
         totalWorkouts: weekWorkouts.length,
         totalDuration: weekWorkouts.reduce((sum, w) => sum + (w.duration || 0), 0),
         totalCalories: weekWorkouts.reduce((sum, w) => sum + (w.caloriesBurned || 0), 0),
+        activeDays: uniqueDays.size,
       };
       setWeekStats(stats);
       animateStats();
@@ -215,11 +222,11 @@ export default function WorkoutsScreen({ navigation }) {
   };
 
   const workoutTypeLabels = {
-    cardio: 'Cardio',
-    strength: 'Musculação',
-    flexibility: 'Flexibilidade',
-    sports: 'Desporto',
-    other: 'Outro',
+    cardio: '🏃 Cardio',
+    strength: '💪 Musculação',
+    flexibility: '🧘 Yoga',
+    sports: '⚽ Desporto',
+    other: '🚴 Outro',
   };
 
   const formatDate = (dateString) => {
@@ -253,9 +260,9 @@ export default function WorkoutsScreen({ navigation }) {
     });
 
     return (
-      <Animated.View 
+      <Animated.View
         style={[
-          styles.statsCard, 
+          styles.statsCard,
           { opacity: fadeAnim, transform: [{ scale }] }
         ]}
       >
@@ -275,6 +282,11 @@ export default function WorkoutsScreen({ navigation }) {
             <Ionicons name="trophy-outline" size={28} color="#FFD93D" />
             <Text style={styles.statValue}>{weekStats.totalWorkouts}</Text>
             <Text style={styles.statLabel}>treinos</Text>
+          </View>
+          <View style={styles.statItem}>
+            <Text style={{ fontSize: 28 }}>🔥</Text>
+            <Text style={styles.statValue}>{weekStats.activeDays}</Text>
+            <Text style={styles.statLabel}>dias ativos</Text>
           </View>
         </View>
       </Animated.View>
@@ -560,9 +572,11 @@ const styles = StyleSheet.create({
   statsRow: {
     flexDirection: 'row',
     justifyContent: 'space-around',
+    flexWrap: 'wrap',
   },
   statItem: {
     alignItems: 'center',
+    minWidth: '22%',
   },
   statValue: {
     fontSize: 24,
